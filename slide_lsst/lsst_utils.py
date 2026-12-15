@@ -23,6 +23,38 @@ from astropy.nddata import Cutout2D
 from astropy.wcs.utils import fit_wcs_from_points
 
 
+import logging
+logger = logging.getLogger(__name__)
+
+DEFAULT_MASK_PLANES = ["BAD", "SAT", "INTRP", "CR", "EDGE", "SUSPECT", "NO_DATA",
+                       "SENSOR_EDGE", "CLIPPED", "CROSSTALK", "UNMASKEDNAN", "STREAK"]
+
+
+def as_legacy_exposure(image):
+    """Return an lsst.afw Exposure for ``image``.
+
+    From DP2 (Science Pipelines v30) the butler serves ``visit_image`` and
+    ``deep_coadd`` as ``lsst.images`` objects (e.g. ``VisitImage``), which lack
+    the afw API SLIDE uses (``.filter``, ``getInfo()``, ``getPsf()``...). Those
+    objects provide ``to_legacy()``; afw Exposures are returned unchanged.
+    """
+    if not hasattr(image, "getInfo") and hasattr(image, "to_legacy"):
+        return image.to_legacy()
+    return image
+
+
+def available_mask_planes(visit_image, mask_type):
+    """Drop requested mask planes that this image's mask does not define.
+
+    DP2 masks have no SENSOR_EDGE or CLIPPED plane, and asking afw for an
+    unknown plane raises InvalidParameterError.
+    """
+    have = visit_image.mask.getMaskPlaneDict()
+    missing = [m for m in mask_type if m not in have]
+    if missing:
+        logger.debug(f"mask planes not present in this image, ignored: {missing}")
+    return [m for m in mask_type if m in have]
+
 def query_lsst_visits(butler, ra, dec, band, time1=None, time2=None, image_type='visit'):
     """
     Query LSST Butler for visit or coadd images within a sky region.
@@ -77,10 +109,11 @@ def query_lsst_visits(butler, ra, dec, band, time1=None, time2=None, image_type=
 
     return dataset_refs
 
-def lsst_bad_mask(visit_image, mask_type = ['']):
+def lsst_bad_mask(visit_image, mask_type = None):
+    visit_image = as_legacy_exposure(visit_image)
     mask = visit_image.mask.array
-    if len(mask_type) == 0:
-        bitmask = visit_image.mask.getPlaneBitMask([
+    if not mask_type or mask_type == ['']:
+        bitmask = visit_image.mask.getPlaneBitMask(available_mask_planes(visit_image, [
                 "BAD",          # detector bad pixel
                 "SAT",          # saturated pixel
                 "INTRP",        # interpolated pixel
@@ -97,9 +130,9 @@ def lsst_bad_mask(visit_image, mask_type = ['']):
                 "UNMASKEDNAN",  # unmasked NaN
                 #"VIGNETTED",    # vignetting
                 "STREAK",       # streak from satellite or airplane
-            ])
+            ]))
     else:
-        bitmask = visit_image.mask.getPlaneBitMask(mask_type)
+        bitmask = visit_image.mask.getPlaneBitMask(available_mask_planes(visit_image, mask_type))
     image_mask = (visit_image.mask.array & bitmask) != 0
     return image_mask
 
