@@ -40,7 +40,7 @@ from .reference_download import (
     gaia3cat,
     des2cat
 )
-from .lsst_utils import query_lsst_visits, lsst_pixel_to_world, lsst_world_to_pixel, astropy_world_to_pixel, astropy_pixel_to_world, lsst_visit_to_ccddata, lsst_visit_to_psf, lsst_cutout_to_ccddata, safe_cutout2d, lsst_visit_to_psf_median, get_visit_fwhm
+from .lsst_utils import as_legacy_exposure, query_lsst_visits, lsst_pixel_to_world, lsst_world_to_pixel, astropy_world_to_pixel, astropy_pixel_to_world, lsst_visit_to_ccddata, lsst_visit_to_psf, lsst_cutout_to_ccddata, safe_cutout2d, lsst_visit_to_psf_median, get_visit_fwhm
 from astropy.nddata import CCDData
 from astropy import log
 import gc 
@@ -300,6 +300,7 @@ def lsst_decam_data_load(visit_image, ra=None, dec=None, reference_center = 'tar
     """
     Perform image subtraction on LSST data using DeCAM templates.
     """
+    visit_image = as_legacy_exposure(visit_image)
     if len(mask_type) == 0:
         mask_type = ["BAD", "SAT", "INTRP", "CR", "EDGE", "SUSPECT", "NO_DATA", "SENSOR_EDGE", "CLIPPED", "CROSSTALK", "UNMASKEDNAN", "STREAK"]
     if cutout_size > 4000:
@@ -378,8 +379,12 @@ def lsst_decam_data_load(visit_image, ra=None, dec=None, reference_center = 'tar
     if download_DES_temp:
         if ra is None or dec is None:
             raise ValueError("RA and DEC must be provided when downloading DES template")
-        _refdata = download_des_reference(ra=reference_ra, dec=reference_dec, fov=max(nx, ny)*0.2/3600*1.5, filt=image_filter)
-        if _refdata == None:
+        try:
+            _refdata = download_des_reference(ra=reference_ra, dec=reference_dec, fov=max(nx, ny)*0.2/3600*1.5, filt=image_filter)
+        except Exception as e:  # e.g. Data Lab SIA outage (DALQueryError)
+            logger.warning(f'DES template download failed ({e!r}); falling back to DECaLS')
+            _refdata = None
+        if _refdata is None:
             logger.info(f'no DES images found; attempting to download decals templates at RA:{ra} DEC:{dec} in the {image_filter} band')
             try:
                 _refdata = download_decals_reference(ra=reference_ra, dec=reference_dec, fov=max(nx, ny)*0.2/3600*1.5, filt=image_filter)

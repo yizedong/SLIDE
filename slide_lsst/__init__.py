@@ -31,7 +31,6 @@ __all__ = [
     'get_ccd_bbox',
     'make_psf',
     'refine_wcs',
-    'assemble_reference',
     'download_des_reference',
     'download_decals_reference',
     'download_decals_dr10_reference',
