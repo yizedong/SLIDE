@@ -429,7 +429,11 @@ def gaia3cat(ra, dec, ccddata=None, band='r', radius_arcmin=10, mag1=17, mag2=22
       AND {mag_column} BETWEEN {mag1} AND {mag2}
       AND astrometric_excess_noise_sig < 2
     """
-    catalog = TAPService('https://datalab.noirlab.edu/tap').search(query).to_table()
+    try:
+        catalog = TAPService('https://datalab.noirlab.edu/tap').search(query).to_table()
+    except Exception as e: # e.g. Data Lab connection pool exhausted
+        warnings.warn(f'Data Lab Gaia query failed ({e!r}); falling back to the ESA Gaia archive', AstropyUserWarning)
+        return gaia3cat_old(ra, dec, ccddata=ccddata, band=band, radius_arcmin=radius_arcmin, mag1=mag1, mag2=mag2, pm_limit=pm_limit, nrows=nrows)
 
     if len(catalog) == 0:
         warnings.warn('No Gaia DR3 sources found for the given box.', AstropyUserWarning)

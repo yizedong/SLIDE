@@ -296,10 +296,17 @@ def perform_image_subtraction(scidata, refdata, sci_psf, ref_psf, normalize='sci
         return None
 
 def lsst_decam_data_load(visit_image, ra=None, dec=None, reference_center = 'target', science_filename = None, template_filename=None, user_decam_data=None, workdir='./', show=False, download_DES_temp=False, download_DECaLS_DR9_temp=False, download_DECaLS_DR10_temp=False, cutout=False, cutout_size=4000, get_median_sci_psf=True, make_sci_psf=False, reference_catalog='gaia', reference_mag1=17, reference_mag2=21, save_intermediate=False, save_original_temp=False, fit_distortion=None, refine_wcs_sci=False,
-                        refine_wcs_ref=False, mask_type = [], reprojection_parallel=True):
+                        refine_wcs_ref=False, mask_type = [], reprojection_parallel=True, restore_background=True):
     """
     Perform image subtraction on LSST data using DeCAM templates.
+
+    Accepts a visit_image (ExposureF) or a deep coadd (e.g. DP2 deep_coadd); coadds are handed to
+    lsst_decam_data_load_coadd. restore_background only applies to coadds: it adds back the default
+    'object' background, which oversubtracts extended sources.
     """
+    if hasattr(visit_image, 'to_legacy'): # a coadd, not an ExposureF
+        return lsst_decam_data_load_coadd(visit_image, ra=ra, dec=dec, reference_center=reference_center, science_filename=science_filename, template_filename=template_filename, user_decam_data=user_decam_data, workdir=workdir, show=show, download_DES_temp=download_DES_temp, download_DECaLS_DR9_temp=download_DECaLS_DR9_temp, download_DECaLS_DR10_temp=download_DECaLS_DR10_temp, cutout=cutout, cutout_size=cutout_size, get_median_sci_psf=get_median_sci_psf, make_sci_psf=make_sci_psf, reference_catalog=reference_catalog, reference_mag1=reference_mag1, reference_mag2=reference_mag2, save_intermediate=save_intermediate, save_original_temp=save_original_temp, fit_distortion=fit_distortion, refine_wcs_sci=refine_wcs_sci,
+                                          refine_wcs_ref=refine_wcs_ref, mask_type=mask_type, reprojection_parallel=reprojection_parallel, restore_background=restore_background)
     if len(mask_type) == 0:
         mask_type = ["BAD", "SAT", "INTRP", "CR", "EDGE", "SUSPECT", "NO_DATA", "SENSOR_EDGE", "CLIPPED", "CROSSTALK", "UNMASKEDNAN", "STREAK"]
     if cutout_size > 4000:
@@ -378,8 +385,12 @@ def lsst_decam_data_load(visit_image, ra=None, dec=None, reference_center = 'tar
     if download_DES_temp:
         if ra is None or dec is None:
             raise ValueError("RA and DEC must be provided when downloading DES template")
-        _refdata = download_des_reference(ra=reference_ra, dec=reference_dec, fov=max(nx, ny)*0.2/3600*1.5, filt=image_filter)
-        if _refdata == None:
+        try:
+            _refdata = download_des_reference(ra=reference_ra, dec=reference_dec, fov=max(nx, ny)*0.2/3600*1.5, filt=image_filter)
+        except Exception as e: # e.g. Data Lab outage or no image in this band
+            logger.warning(f'DES template download failed ({e!r}); falling back to decals')
+            _refdata = None
+        if _refdata is None:
             logger.info(f'no DES images found; attempting to download decals templates at RA:{ra} DEC:{dec} in the {image_filter} band')
             try:
                 _refdata = download_decals_reference(ra=reference_ra, dec=reference_dec, fov=max(nx, ny)*0.2/3600*1.5, filt=image_filter)
@@ -445,11 +456,13 @@ def lsst_decam_data_load(visit_image, ra=None, dec=None, reference_center = 'tar
     return scidata, refdata_aligned, sci_psf, ref_psf
 
 def lsst_decam_data_load_coadd(coadd_image, ra=None, dec=None, reference_center = 'target', science_filename = None, template_filename=None, user_decam_data=None, workdir='./', show=False, download_DES_temp=False, download_DECaLS_DR9_temp=False, download_DECaLS_DR10_temp=False, cutout=False, cutout_size=4000, get_median_sci_psf=True, make_sci_psf=False, reference_catalog='gaia', reference_mag1=17, reference_mag2=21, save_intermediate=False, save_original_temp=False, fit_distortion=None, refine_wcs_sci=False,
-                               refine_wcs_ref=False, mask_type = [], reprojection_parallel=True):
+                               refine_wcs_ref=False, mask_type = [], reprojection_parallel=True, restore_background=True):
     """
     Perform image subtraction on an LSST coadd using DECam templates.
     """
     image_filter = coadd_image.band
+    if restore_background:
+        coadd_image.apply_background(None) # the default 'object' background intentionally oversubtracts extended sources
     coadd_exposure = coadd_image.to_legacy()
 
     if science_filename is None:

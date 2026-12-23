@@ -52,8 +52,9 @@ def query_lsst_visits(butler, ra, dec, band, time1=None, time2=None, image_type=
     #butler = Butler("dp1", collections="LSSTComCam/DP1")
 
     if image_type == 'visit':
-        time1 = Time(time1, format="isot", scale="tai")
-        time2 = Time(time2, format="isot", scale="tai")
+        # a missing time leaves that end of the timespan unbounded
+        time1 = Time(time1, format="isot", scale="tai") if time1 is not None else None
+        time2 = Time(time2, format="isot", scale="tai") if time2 is not None else None
         timespan = Timespan(time1, time2)
         
         dataset_refs = butler.query_datasets("visit_image",
@@ -77,10 +78,10 @@ def query_lsst_visits(butler, ra, dec, band, time1=None, time2=None, image_type=
 
     return dataset_refs
 
-def lsst_bad_mask(visit_image, mask_type = ['']):
+def lsst_bad_mask(visit_image, mask_type = None):
     mask = visit_image.mask.array
-    if len(mask_type) == 0:
-        bitmask = visit_image.mask.getPlaneBitMask([
+    if not mask_type or mask_type == ['']:
+        mask_type = [
                 "BAD",          # detector bad pixel
                 "SAT",          # saturated pixel
                 "INTRP",        # interpolated pixel
@@ -97,9 +98,10 @@ def lsst_bad_mask(visit_image, mask_type = ['']):
                 "UNMASKEDNAN",  # unmasked NaN
                 #"VIGNETTED",    # vignetting
                 "STREAK",       # streak from satellite or airplane
-            ])
-    else:
-        bitmask = visit_image.mask.getPlaneBitMask(mask_type)
+            ]
+    # DP2 masks have no SENSOR_EDGE or CLIPPED plane; requesting an unknown plane raises
+    available_planes = visit_image.mask.getMaskPlaneDict()
+    bitmask = visit_image.mask.getPlaneBitMask([m for m in mask_type if m in available_planes])
     image_mask = (visit_image.mask.array & bitmask) != 0
     return image_mask
 
@@ -310,11 +312,11 @@ def lsst_cutout_to_ccddata(cutout, saveas=None):
     ccddata = CCDData(cutout.data, wcs=cutout.wcs, unit='adu')
     return ccddata
 
-def forced_phot(ra, dec, image, wcs, psf_data):
+def forced_phot(ra, dec, image, wcs, psf_data, bkg_annulus=(20, 30)):
     xx, yy = np.mgrid[:psf_data.shape[0], :psf_data.shape[1]]
     psf_model = ImagePSF(psf_data/np.sum(psf_data), x_0=psf_data.shape[0]/2, y_0=psf_data.shape[1]/2, flux=1)
     bkgstat = MMMBackground()
-    localbkg_estimator = LocalBackground(5, 10, bkgstat)
+    localbkg_estimator = LocalBackground(bkg_annulus[0], bkg_annulus[1], bkgstat) # outside the core of the difference psf
     init_params = QTable()
     _x, _y = astropy_world_to_pixel(ra, dec, wcs)
     init_params['x'] = [_x]
@@ -337,7 +339,7 @@ def forced_phot(ra, dec, image, wcs, psf_data):
         psf_model.y_0.fixed = True
         psfphot = PSFPhotometry(psf_model, fit_shape,
                             aperture_radius=7,
-                            local_bkg_estimator=None)
+                            local_bkg_estimator=localbkg_estimator)
         phot = psfphot(image.data, init_params=init_params, mask = image.mask)
     flux_njy = phot[0]['flux_fit']
     flux_err = phot[0]['flux_err']
